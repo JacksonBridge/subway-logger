@@ -68,6 +68,16 @@ input[type=date],#name,select{border-radius:10px;padding:11px}
 body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important}
 #auth{max-width:420px;margin:0 auto;padding:20px 16px}
 #auth input,#newPass{display:block;width:100%;font:inherit;padding:11px;margin-top:3px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink)}
+.field{font-weight:700;margin-bottom:8px}
+.combo{position:relative;font-weight:400}
+.combo input{display:block;width:100%;font:inherit;padding:11px;margin-top:3px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink)}
+.opts{max-height:240px;overflow-y:auto;border:1px solid var(--rule);border-radius:10px;background:var(--card);margin-top:4px}
+.opts button{display:block;width:100%;margin:0;border:0;border-radius:0;text-align:left;font-weight:400}
+.opts button:hover{background:var(--bg)}.opts p{margin:0;padding:9px 14px}
+.daynav{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.daynav button{margin:0;width:44px;height:44px;padding:0;font-size:22px;flex:none}
+.day{position:relative;flex:1;text-align:center;font-weight:700;font-size:18px;padding:10px;border:1px solid var(--rule);border-radius:12px;background:var(--card)}
+.day input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 </style>
 </head>
 <body>
@@ -102,7 +112,8 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <button id="save" class="main">Log trip</button><button id="cancel" hidden>Cancel edit</button>
 <p id="msg" role="status"></p>
 <div id="history">
-<h2>Logged trips</h2><div id="trips"></div>
+<h2>Logged Trips</h2>
+<div class="daynav"><button id="prevDay" aria-label="Previous day">‹</button><div class="day"><span id="dayText"></span><input type="date" id="dayPick" aria-label="Choose a date"></div><button id="nextDay" aria-label="Next day">›</button></div><div id="trips"></div>
 </div>
 </section>
 </main>
@@ -116,7 +127,7 @@ const store=(k,v)=>{const ok=put(k,v);if(k==="trips"||k==="regulars")setTimeout(
 const COLORS={"1":"#d82233","2":"#d82233","3":"#d82233","4":"#009952","5":"#009952","6":"#009952","7":"#9a38a1",A:"#0062cf",C:"#0062cf",E:"#0062cf",B:"#eb6800",D:"#eb6800",F:"#eb6800",M:"#eb6800",G:"#799534",J:"#8e5c33",Z:"#8e5c33",L:"#7c858c",N:"#b88700",Q:"#b88700",R:"#b88700",W:"#b88700",S:"#6d6e71",SIR:"#08179c"};
 const color=r=>COLORS[r]||"#6d6e71";
 const bullet=r=>{const b=el("span","b",r);b.style.setProperty("--c",color(r));return b};
-let stations=[],trips=load("trips",[]);
+let viewDate=today(),stations=[],trips=load("trips",[]);
 
 function fill(sel,list,first){
   const old=sel.value;sel.replaceChildren(new Option(first,""));
@@ -178,10 +189,45 @@ async function sortList(list,r){
   }
 }
 
+const plain=t=>t.toLowerCase().replace(/\b(avenue|ave)\b/g,"av").replace(/\bstreet\b/g,"st").replace(/(\d)(st|nd|rd|th)\b/g,"$1").replace(/[^a-z0-9]+/g," ").trim();
+/* A type-to-search box in front of a hidden select, which still holds the value */
+function searchable(sel,name){
+  const wrap=el("div","combo"),input=el("input"),list=el("div","opts");
+  input.type="text";input.autocomplete="off";input.spellcheck=false;
+  input.setAttribute("role","combobox");input.setAttribute("aria-label",name);
+  list.hidden=true;sel.hidden=true;sel.before(wrap);wrap.append(input,list);
+  const show=()=>{input.placeholder=sel.options[0]?.text||"";input.value=sel.value?sel.options[sel.selectedIndex].text:""};
+  const native=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value");
+  Object.defineProperty(sel,"value",{get(){return native.get.call(this)},set(v){native.set.call(this,v);show()}});
+  new MutationObserver(show).observe(sel,{childList:true});
+  const close=()=>{list.hidden=true;show()};
+  const pick=v=>{sel.value=v;list.hidden=true;sel.dispatchEvent(new Event("change",{bubbles:true}))};
+  const matches=q=>{
+    const words=plain(q).split(" "),all=[...sel.options].filter(o=>o.value&&words.every(w=>plain(o.text).includes(w)));
+    const first=o=>plain(o.text).startsWith(plain(q))?0:1;
+    return q?all.sort((a,b)=>first(a)-first(b)):all;
+  };
+  const draw=q=>{
+    list.replaceChildren(...matches(q).map(o=>{const b=el("button","",o.text);b.type="button";b.onclick=()=>pick(o.value);return b}));
+    if(!list.children.length)list.append(el("p","mute",sel.options.length>1?"No matches":sel.options[0]?.text||"No options"));
+    list.hidden=false;
+  };
+  input.onfocus=input.onclick=()=>{input.select();draw("")};
+  input.oninput=()=>draw(input.value);
+  input.onchange=e=>e.stopPropagation();
+  input.onkeydown=e=>{
+    if(e.key==="Enter"){e.preventDefault();const m=input.value&&matches(input.value)[0];if(m)pick(m.value)}
+    if(e.key==="Escape")close();
+  };
+  list.onmousedown=e=>e.preventDefault();
+  wrap.addEventListener("focusout",e=>{if(!wrap.contains(e.relatedTarget))close()});
+  show();
+}
+
 function addLeg(saved){
   const prev=$("legs").lastElementChild;
   const box=el("div","leg");
-  const field=(text,node)=>{const l=el("label","",text);l.append(node);box.append(l);return node};
+  const field=(text,node)=>{const l=el("div","field",text);l.append(node);box.append(l);searchable(node,text);return node};
   const line=field("Line",el("select")),from=field("From",el("select")),to=field("To",el("select"));
   const all=el("input");all.type="checkbox";
   const wrap=el("label","check");wrap.append(all," Show all stations (for reroutes and service changes)");box.append(wrap);
@@ -315,9 +361,9 @@ function render(){
   $("summary").replaceChildren(...[["Trips",trips.length],["Lines Ridden",rides],["Transfers",rides-trips.length]].map(([k,n])=>{const c=el("div","card",k);c.prepend(el("b","",n));return c}));
   if(!trips.length)$("stats").append(el("p","mute","Log a trip to see your lines."));
   insights();
-  $("trips").replaceChildren(...[...trips].sort((a,b)=>b.date.localeCompare(a.date)||(a.at||0)-(b.at||0)).map(t=>{
+  $("trips").replaceChildren(...trips.filter(t=>t.date===viewDate).sort((a,b)=>(a.at||0)-(b.at||0)).map((t,i)=>{
     const card=el("div","card");
-    card.append(el("strong","",new Date(t.date+"T12:00").toLocaleDateString("en-US",{weekday:"short",month:"long",day:"numeric",year:"numeric"})));
+    card.append(el("strong","",`Trip ${i+1}`));
     const name=savedName(t);card.append(el("div","mute",name?`Saved trip: ${name}`:"New trip"));showRides(card,t.legs);
     const menu=el("details","menu"),dots=el("summary","","⋮"),list=el("div");
     dots.setAttribute("aria-label","Trip actions");menu.append(dots,list);
@@ -334,7 +380,9 @@ function render(){
     actions();menu.ontoggle=()=>{if(!menu.open)actions()};
     card.append(menu);return card;
   }));
-  if(!trips.length)$("trips").append(el("p","mute","No trips yet. Log your first ride above."));
+  if(!$("trips").children.length)$("trips").append(el("p","mute","No trips on this day."));
+  $("dayText").textContent=new Date(viewDate+"T12:00").toLocaleDateString("en-US",{month:"long",day:"numeric",year:"numeric"});
+  $("dayPick").value=viewDate;
 }
 
 $("add").onclick=()=>stations.length&&addLeg();
@@ -362,6 +410,7 @@ $("save").onclick=()=>{
   const match=picked&&sig(picked.legs)===sig(legs)?picked:regulars.find(g=>sig(g.legs)===sig(legs));
   const trip={date:$("date").value,legs,saved:match?.name||null,at:editing?editing.at||0:Date.now()};
   if(editing)trips[trips.indexOf(editing)]=trip;else trips.push(trip);
+  viewDate=trip.date;
   $("msg").textContent=store("trips",trips)?"Trip logged.":"This browser blocked saving. Download a backup.";
   reset();render();
 };
@@ -402,6 +451,10 @@ $("legs").addEventListener("change",e=>{
   sync();
 });
 $("cancel").onclick=()=>{const reg=regMode;reset();if(reg)show("regular");else $("msg").textContent="Edit cancelled."};
+const step=n=>{const d=new Date(viewDate+"T12:00");d.setDate(d.getDate()+n);viewDate=d.toISOString().slice(0,10);render()};
+$("prevDay").onclick=()=>step(-1);$("nextDay").onclick=()=>step(1);
+$("dayPick").onclick=e=>{try{e.target.showPicker()}catch{}};
+$("dayPick").onchange=e=>{if(e.target.value){viewDate=e.target.value;render()}};
 new MutationObserver(sync).observe($("legs"),{childList:true});
 
 const lineMode=r=>settings.lines?.[r]||(settings.sort==="order"?settings.dir:"alpha");
