@@ -107,6 +107,8 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <h2>Settings</h2>
 <details class="card"><summary><b>Station order by line</b></summary><p class="mute">Choose how each line’s stations are listed.</p><div id="lineSorts"></div></details>
 <h2>Station list</h2><div class="card"><p>If stations won’t download, save <a href="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000">this MTA file</a> and load it here.</p><label>Station file <input type="file" id="stationFile" accept=".json"></label></div>
+<h2>Bus</h2><details class="card" id="busBox"><summary><b>Direction by route</b></summary><p class="mute">Show stops in both directions, or only one.</p>
+<div class="field">Route <select id="busRoute"><option value="">Choose a route</option></select></div><div class="field">Direction <select id="busDir"><option value="">Both directions</option></select></div><p id="busSet" class="mute"></p></details>
 <h2>Account</h2><div class="card"><p id="who"></p><label>New password <input type="password" id="newPass" autocomplete="new-password" minlength="8"></label><button id="changePass">Change password</button><button id="signOut">Log out</button><button id="delete" class="danger">Delete account</button><div id="confirmDel" hidden><p><b>Are you sure?</b> This permanently deletes your account and all your trips. It can’t be undone.</p><button id="yesDel" class="danger">Yes, delete everything</button><button id="noDel">Cancel</button></div></div>
 <h2>Clean up</h2><button id="dedupe">Remove duplicate trips</button>
 <h2>Backup</h2><button id="export">Download backup</button>
@@ -293,16 +295,16 @@ function addLeg(saved){
     l.innerHTML=icon;l.prepend(i);l.append(label);modes.append(l);
   }
   box.append(modes);box.mode=saved?.mode||"train";
-  const line=field("Line",el("select")),dir=field("Direction",el("select")),from=field("From",el("select")),to=field("To",el("select"));
+  const line=field("Line",el("select")),from=field("From",el("select")),to=field("To",el("select"));
   const all=el("input");all.type="checkbox";
   const wrap=el("label","check");wrap.append(all," Show all stations (for reroutes and service changes)");box.append(wrap);
-  box.f={line,dir,from,to};
+  box.f={line,from,to};
   const trainLines=[...new Set(stations.flatMap(s=>s.daytime_routes.split(" ")))].sort().map(r=>[r,r]);
   function showMode(){
     const bus=box.mode==="bus";
     modes.querySelectorAll("input").forEach(i=>i.checked=i.value===box.mode);
     line.closest(".field").firstChild.textContent=bus?"Route":"Line";
-    dir.closest(".field").hidden=!bus;wrap.hidden=bus;
+    wrap.hidden=bus;
     options(line,bus?[]:trainLines,bus?"Loading routes…":"Choose a line");
   }
   async function busRefresh(){
@@ -318,15 +320,21 @@ function addLeg(saved){
       try{data=await busStops(r)}catch{$("status").textContent="Couldn’t load stops for this route."}
       if(line.value!==r||box.mode!=="bus")return;
     }
-    options(dir,data.map(d=>[d.key,d.label]),r?"Choose a direction":"Choose a route first");
-    if(saved)dir.value=saved.dir;
-    const stops=data.find(d=>d.key===dir.value)?.stops||[];
-    const hint=dir.value?"Choose a stop":"Choose a direction first";
-    options(from,stops,hint);options(to,stops,hint);
-    if(saved&&stops.length){from.value=saved.fromId;to.value=saved.toId;saved=null}
+    const pref=settings.bus?.[r]?.key;
+    if(saved)box.keep=saved.dir;
+    let shown=data.filter(d=>!pref||d.key===pref||d.key===box.keep);
+    if(!shown.length)shown=data;
+    box.names={};data.forEach(d=>d.stops.forEach(([id,name])=>box.names[d.key+"|"+id]=name));
+    const many=shown.length>1;
+    options(from,shown.flatMap(d=>d.stops.map(([id,name])=>[d.key+"|"+id,many?`${name} (${d.label.replace(/^T/,"t")})`:name])),r?"Choose a stop":"Choose a route first");
+    if(saved&&data.length)from.value=saved.dir+"|"+saved.fromId;
+    /* the boarding stop decides the direction of the exit list */
+    const way=data.find(d=>d.key===from.value.split("|")[0]);
+    options(to,way?way.stops.map(([id,name])=>[way.key+"|"+id,name]):[],way?"Choose a stop":"Choose a From stop first");
+    if(saved&&way){to.value=saved.dir+"|"+saved.toId;saved=null}
   }
   let auto=!saved;
-  from.onchange=()=>auto=false;
+  from.onchange=()=>{auto=false;if(box.mode==="bus")box.refresh()};
   const prevEnd=()=>{const p=box.previousElementSibling||($("legs").contains(box)?null:prev);return p&&byId(p.f.to.value)};
   const refresh=async()=>{
     if(box.mode==="bus")return busRefresh();
@@ -345,9 +353,8 @@ function addLeg(saved){
   };
   modes.onchange=e=>{
     box.mode=e.target.value;saved=null;auto=true;all.checked=false;
-    line.value=dir.value=from.value=to.value="";showMode();box.refresh();
+    box.keep="";line.value=from.value=to.value="";showMode();box.refresh();
   };
-  dir.onchange=()=>box.refresh();
   if(saved&&box.mode==="train"){
     line.value=saved.line;
     all.checked=[saved.fromId,saved.toId].some(id=>!byId(id)?.daytime_routes.split(" ").includes(saved.line));
@@ -356,7 +363,7 @@ function addLeg(saved){
   const restore=saved&&box.mode==="train"?saved.line:null;line.onchange=all.onchange=box.refresh;
   const clr=el("button","","Clear ride"),x=el("button","rm","Remove ride");
   clr.onclick=()=>{
-    saved=null;auto=false;all.checked=false;line.value=dir.value=from.value=to.value="";
+    saved=null;auto=false;all.checked=false;box.keep="";line.value=from.value=to.value="";
     box.refresh().then(()=>box.nextElementSibling?.refresh());
   };
   x.onclick=()=>box.remove();
@@ -496,10 +503,10 @@ $("add").onclick=()=>stations.length&&addLeg();
 $("save").onclick=()=>{
   const legs=[];
   for(const box of $("legs").children){
-    const {line,dir,from,to}=box.f;
+    const {line,from,to}=box.f;
     if(!line.value||!from.value||!to.value||from.value===to.value){$("msg").textContent="Give every ride a line or route and two different stops.";return}
     const text=sel=>sel.options[sel.selectedIndex].text;
-    if(box.mode==="bus")legs.push({mode:"bus",line:text(line),routeId:line.value,dir:dir.value,from:text(from),to:text(to),fromId:from.value,toId:to.value});
+    if(box.mode==="bus")legs.push({mode:"bus",line:text(line),routeId:line.value,dir:from.value.split("|")[0],from:box.names[from.value],to:box.names[to.value],fromId:from.value.split("|")[1],toId:to.value.split("|")[1]});
     else legs.push({line:line.value,from:byId(from.value).stop_name,to:byId(to.value).stop_name,fromId:from.value,toId:to.value});
   }
   if(!legs.length){$("msg").textContent="Add at least one ride.";return}
@@ -575,7 +582,7 @@ for(const r of Object.keys(ENDS)){
   sel.value=lineMode(r);
   sel.onchange=()=>{
     const lines=Object.fromEntries(Object.keys(ENDS).map(k=>[k,lineMode(k)]));
-    lines[r]=sel.value;settings={lines};store("settings",settings);$("status").textContent="";
+    lines[r]=sel.value;settings={...settings,lines};store("settings",settings);$("status").textContent="";
     [...$("legs").children].forEach(b=>b.refresh());
   };
   row.append(bullet(r),sel);$("lineSorts").append(row);
@@ -589,8 +596,31 @@ $("stationFile").onchange=async e=>{
   }catch{$("status").textContent="That isn’t the MTA station file."}
 };
 
+searchable($("busRoute"),"Bus route");
+function listBusSettings(){$("busSet").textContent=Object.values(settings.bus||{}).map(v=>`${v.name}: ${v.label}`).join(" · ")}
+$("busBox").ontoggle=async()=>{
+  if(!$("busBox").open||$("busRoute").options.length>1)return;
+  try{options($("busRoute"),await busRoutes(),"Choose a route")}catch{$("busSet").textContent="Couldn’t load bus routes."}
+};
+let dirs=[];
+$("busRoute").onchange=async()=>{
+  const r=$("busRoute").value;
+  try{dirs=r?await busStops(r):[]}catch{dirs=[];$("busSet").textContent="Couldn’t load this route."}
+  if($("busRoute").value!==r)return;
+  options($("busDir"),dirs.map(d=>[d.key,d.label+" only"]),"Both directions");
+  $("busDir").value=settings.bus?.[r]?.key||"";
+};
+$("busDir").onchange=()=>{
+  const r=$("busRoute").value,d=dirs.find(x=>x.key===$("busDir").value);if(!r)return;
+  const bus={...settings.bus};
+  if(d)bus[r]={key:d.key,label:d.label+" only",name:$("busRoute").selectedOptions[0].text};else delete bus[r];
+  settings={...settings,bus};store("settings",settings);listBusSettings();
+  [...$("legs").children].forEach(b=>b.refresh());
+};
+listBusSettings();
+
 async function init(){
-  $("date").value=today();
+  $("date").value=today();source(null);
   render();renderRegulars();
   const download=async()=>{
     const r=await fetch(API);if(!r.ok)throw 0;
