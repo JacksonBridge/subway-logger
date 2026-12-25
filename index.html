@@ -78,6 +78,8 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 .daynav button{margin:0;width:44px;height:44px;padding:0;font-size:22px;flex:none}
 .day{position:relative;flex:1;text-align:center;font-weight:700;font-size:18px;padding:10px;border:1px solid var(--rule);border-radius:12px;background:var(--card)}
 .day input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.menu button:disabled{opacity:.35;cursor:default}
+#trips .card{min-height:64px}
 </style>
 </head>
 <body>
@@ -361,14 +363,20 @@ function render(){
   $("summary").replaceChildren(...[["Trips",trips.length],["Lines Ridden",rides],["Transfers",rides-trips.length]].map(([k,n])=>{const c=el("div","card",k);c.prepend(el("b","",n));return c}));
   if(!trips.length)$("stats").append(el("p","mute","Log a trip to see your lines."));
   insights();
-  $("trips").replaceChildren(...trips.filter(t=>t.date===viewDate).sort((a,b)=>(a.at||0)-(b.at||0)).map((t,i)=>{
+  $("trips").replaceChildren(...trips.filter(t=>t.date===viewDate).sort((a,b)=>(a.at||0)-(b.at||0)).map((t,i,day)=>{
     const card=el("div","card");
-    card.append(el("strong","",`Trip ${i+1}`));
-    const name=savedName(t);card.append(el("div","mute",name?`Saved trip: ${name}`:"New trip"));showRides(card,t.legs);
+    
+    const name=savedName(t);if(name)card.append(el("div","mute",`Saved trip: ${name}`));showRides(card,t.legs);
     const menu=el("details","menu"),dots=el("summary","","⋮"),list=el("div");
     dots.setAttribute("aria-label","Trip actions");menu.append(dots,list);
     const button=(text,run,cls)=>{const b=el("button",cls,text);b.onclick=run;return b};
+    const move=step=>{
+      const order=[...day];[order[i],order[i+step]]=[order[i+step],order[i]];
+      order.forEach((v,n)=>v.at=n+1);store("trips",trips);render();
+    };
+    const mover=(text,step)=>{const b=button(text,()=>move(step));b.disabled=!day[i+step];return b};
     const actions=()=>list.replaceChildren(
+      mover("Move Up",-1),mover("Move Down",1),
       button("Edit Trip",()=>{menu.open=false;edit(t)}),
       button("Add Transfer",()=>{menu.open=false;edit(t,true)}),
       button("Delete Trip",e=>{
@@ -507,6 +515,7 @@ function apply(t,r){
 }
 /* The database reorders object keys, so sort them before comparing */
 const canon=x=>JSON.stringify(x,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort()):v);
+const tripKey=x=>canon({...x,at:0});
 function union(a,b,key){
   const left=new Map();a.forEach(x=>left.set(key(x),(left.get(key(x))||0)+1));
   return[...a,...b.filter(x=>{const k=key(x),n=left.get(k)||0;if(n)left.set(k,n-1);return!n})];
@@ -530,12 +539,12 @@ async function sync(){
       if(row.version!==meta.version){apply(row.trips,row.saved);meta.version=row.version}
     }else{
       let t=trips,r=regulars;const clash=row.version!==meta.version;
-      if(clash){t=union(row.trips,t,canon);r=union(row.saved,r,g=>g.name)}
+      if(clash){t=union(row.trips,t,tripKey);r=union(row.saved,r,g=>g.name)}
       const res=await db.from("ride_data").update({trips:t,saved:r,version:row.version+1,updated_at:new Date().toISOString()}).eq("user_id",owner).eq("version",row.version).select("version");
       if(res.error)throw res.error;
       if(!res.data.length){again=true;return}
       meta.version=row.version+1;saveMeta();
-      if(meta.rev!==rev){if(clash){trips=union(t,trips,canon);put("trips",trips);render()}again=true;return}
+      if(meta.rev!==rev){if(clash){trips=union(t,trips,tripKey);put("trips",trips);render()}again=true;return}
       if(clash){apply(t,r);message="Combined changes from another device. Check for duplicate trips."}
     }
     if(meta.rev===rev)meta.dirty=false;else again=true;
@@ -544,7 +553,7 @@ async function sync(){
   finally{busy=false;if(again){again=false;setTimeout(sync,500)}}
 }
 $("dedupe").onclick=()=>{
-  const b=$("dedupe"),unique=[...new Map(trips.map(t=>[canon(t),t])).values()],extra=trips.length-unique.length;
+  const b=$("dedupe"),unique=[...new Map(trips.map(t=>[tripKey(t),t])).values()],extra=trips.length-unique.length;
   if(!extra){b.textContent="No duplicates found";return}
   if(!b.dataset.ready){b.dataset.ready=1;b.textContent=`Remove ${extra} identical cop${extra>1?"ies":"y"}? Tap again`;return}
   delete b.dataset.ready;b.textContent="Remove duplicate trips";
