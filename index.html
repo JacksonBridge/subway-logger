@@ -90,6 +90,7 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <div class="card" id="lineSorts"></div>
 <h2>Station list</h2><div class="card"><p>If stations won’t download, save <a href="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000">this MTA file</a> and load it here.</p><label>Station file <input type="file" id="stationFile" accept=".json"></label></div>
 <h2>Account</h2><div class="card"><p id="who"></p><label>New password <input type="password" id="newPass" autocomplete="new-password" minlength="8"></label><button id="changePass">Change password</button><button id="signOut">Sign out</button></div>
+<h2>Clean up</h2><button id="dedupe">Remove duplicate trips</button>
 <h2>Backup</h2><button id="export">Download backup</button>
 <label class="file">Restore backup <input type="file" id="import" accept=".json"></label>
 </section>
@@ -452,7 +453,12 @@ function apply(t,r){
   trips=t;regulars=r;put("trips",t);put("regulars",r);
   renderRegulars();render();if(editing||regMode)reset();
 }
-const union=(a,b,key)=>[...new Map([...a,...b].map(x=>[key(x),x])).values()];
+/* The database reorders object keys, so sort them before comparing */
+const canon=x=>JSON.stringify(x,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort()):v);
+function union(a,b,key){
+  const left=new Map();a.forEach(x=>left.set(key(x),(left.get(key(x))||0)+1));
+  return[...a,...b.filter(x=>{const k=key(x),n=left.get(k)||0;if(n)left.set(k,n-1);return!n})];
+}
 async function sync(){
   if(!user)return;
   if(busy){again=true;return}
@@ -472,11 +478,12 @@ async function sync(){
       if(row.version!==meta.version){apply(row.trips,row.saved);meta.version=row.version}
     }else{
       let t=trips,r=regulars;const clash=row.version!==meta.version;
-      if(clash){t=union(row.trips,t,JSON.stringify);r=union(row.saved,r,g=>g.name)}
+      if(clash){t=union(row.trips,t,canon);r=union(row.saved,r,g=>g.name)}
       const res=await db.from("ride_data").update({trips:t,saved:r,version:row.version+1,updated_at:new Date().toISOString()}).eq("user_id",owner).eq("version",row.version).select("version");
       if(res.error)throw res.error;
-      if(!res.data.length||meta.rev!==rev){again=true;return}
-      meta.version=row.version+1;
+      if(!res.data.length){again=true;return}
+      meta.version=row.version+1;saveMeta();
+      if(meta.rev!==rev){if(clash){trips=union(t,trips,canon);put("trips",trips);render()}again=true;return}
       if(clash){apply(t,r);message="Combined changes from another device. Check for duplicate trips."}
     }
     if(meta.rev===rev)meta.dirty=false;else again=true;
@@ -484,6 +491,13 @@ async function sync(){
   }catch(e){note("Not synced yet. Changes are kept on this device. "+(e.message||""))}
   finally{busy=false;if(again){again=false;setTimeout(sync,500)}}
 }
+$("dedupe").onclick=()=>{
+  const b=$("dedupe"),unique=[...new Map(trips.map(t=>[canon(t),t])).values()],extra=trips.length-unique.length;
+  if(!extra){b.textContent="No duplicates found";return}
+  if(!b.dataset.ready){b.dataset.ready=1;b.textContent=`Remove ${extra} identical cop${extra>1?"ies":"y"}? Tap again`;return}
+  delete b.dataset.ready;b.textContent="Remove duplicate trips";
+  trips=unique;store("trips",trips);render();reset();
+};
 window.onDataChange=()=>{if(!user)return;meta.dirty=true;meta.rev++;saveMeta();sync()};
 function setUser(next){
   const same=next?.id===user?.id;user=next;
