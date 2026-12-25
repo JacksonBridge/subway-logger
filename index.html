@@ -65,12 +65,22 @@ input[type=date],#name,select{border-radius:10px;padding:11px}
 .menu button{display:block;width:100%;margin:0;border:0;border-radius:8px;text-align:left}
 .danger{color:#d82233}
 #insights .card{display:flex;justify-content:space-between;gap:12px}#insights b{text-align:right}
+body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important}
+#auth{max-width:420px;margin:0 auto;padding:20px 16px}
+#auth input,#newPass{display:block;width:100%;font:inherit;padding:11px;margin-top:3px;border-radius:10px;border:1px solid var(--rule);background:var(--card);color:var(--ink)}
 </style>
 </head>
 <body>
 <header><h1>Subway Ride Logger</h1><nav><button id="tabLog" class="main"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M9 14h.01M15 14h.01M8 17l-2 4M16 17l2 4"/></svg>Log</button><button id="tabReg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 13v8M8 21h8M5 5h12l3 4-3 4H5z"/></svg>Saved Trips</button><button id="tabBreak"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 5 21M16 3l3 18M8 6h8M7 11h10M6.5 16h11"/></svg>Trip Breakdown</button><button id="tabSet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg>Settings</button></nav>
 </header>
+<section id="auth">
+<form id="authForm" class="card"><label>Email <input type="email" id="email" autocomplete="username" required></label>
+<label>Password <input type="password" id="password" autocomplete="current-password" minlength="8" required></label>
+<button class="main" id="signIn">Sign in</button><button type="button" id="signUp">Create account</button><button type="button" id="forgot">Forgot password</button></form>
+<p id="authMsg" role="status"></p>
+</section>
 <main>
+<p id="sync" class="mute" role="status"></p>
 <p id="status" role="status">Loading stations from MTA open data…</p>
 <section id="breakdown" hidden><h2>Trip Breakdown</h2><div id="summary"></div><h2>Insights</h2><div id="insights"></div><h2>Lines you’ve taken</h2><div id="stats"></div></section>
 <section id="regular" hidden><h2>Saved Trips</h2><div id="regList"></div><button id="newReg" class="main">New saved trip</button></section>
@@ -79,6 +89,7 @@ input[type=date],#name,select{border-radius:10px;padding:11px}
 <p class="mute">Choose how each line’s stations are listed.</p>
 <div class="card" id="lineSorts"></div>
 <h2>Station list</h2><div class="card"><p>If stations won’t download, save <a href="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000">this MTA file</a> and load it here.</p><label>Station file <input type="file" id="stationFile" accept=".json"></label></div>
+<h2>Account</h2><div class="card"><p id="who"></p><label>New password <input type="password" id="newPass" autocomplete="new-password" minlength="8"></label><button id="changePass">Change password</button><button id="signOut">Sign out</button></div>
 <h2>Backup</h2><button id="export">Download backup</button>
 <label class="file">Restore backup <input type="file" id="import" accept=".json"></label>
 </section>
@@ -100,7 +111,8 @@ const API="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000";
 const $=id=>document.getElementById(id);
 const el=(t,cls,text)=>{const e=document.createElement(t);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
-const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const store=(k,v)=>{const ok=put(k,v);if(k==="trips"||k==="regulars")setTimeout(()=>window.onDataChange?.());return ok};
 const COLORS={"1":"#d82233","2":"#d82233","3":"#d82233","4":"#009952","5":"#009952","6":"#009952","7":"#9a38a1",A:"#0062cf",C:"#0062cf",E:"#0062cf",B:"#eb6800",D:"#eb6800",F:"#eb6800",M:"#eb6800",G:"#799534",J:"#8e5c33",Z:"#8e5c33",L:"#7c858c",N:"#b88700",Q:"#b88700",R:"#b88700",W:"#b88700",S:"#6d6e71",SIR:"#08179c"};
 const color=r=>COLORS[r]||"#6d6e71";
 const bullet=r=>{const b=el("span","b",r);b.style.setProperty("--c",color(r));return b};
@@ -429,6 +441,99 @@ async function init(){
   catch{$("status").textContent="Couldn’t download stations yet. Connect to the internet and reload, or load a station file in Settings."}
 }
 init();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+const db=window.supabase?.createClient("https://dgrxtpssjfhvnjylzmtq.supabase.co","sb_publishable_QVRFYqKsofA-AszMGn_yDg_fG_AdsjR");
+let user=null,meta=load("meta",{owner:null,version:0,dirty:false,rev:0}),busy=false,again=false;
+const saveMeta=()=>put("meta",meta);
+const note=t=>$("sync").textContent=t;
+function apply(t,r){
+  trips=t;regulars=r;put("trips",t);put("regulars",r);
+  renderRegulars();render();if(editing||regMode)reset();
+}
+const union=(a,b,key)=>[...new Map([...a,...b].map(x=>[key(x),x])).values()];
+async function sync(){
+  if(!user)return;
+  if(busy){again=true;return}
+  busy=true;
+  try{
+    const rev=meta.rev,owner=user.id;
+    const {data:row,error}=await db.from("ride_data").select("*").maybeSingle();
+    if(error)throw error;
+    if(user?.id!==owner)return;
+    let message="Synced.";
+    if(!row){
+      const r=await db.from("ride_data").insert({trips,saved:regulars});
+      if(r.error)throw r.error;
+      meta.version=1;
+    }else if(!meta.dirty){
+      if(meta.rev!==rev){again=true;return}
+      if(row.version!==meta.version){apply(row.trips,row.saved);meta.version=row.version}
+    }else{
+      let t=trips,r=regulars;const clash=row.version!==meta.version;
+      if(clash){t=union(row.trips,t,JSON.stringify);r=union(row.saved,r,g=>g.name)}
+      const res=await db.from("ride_data").update({trips:t,saved:r,version:row.version+1,updated_at:new Date().toISOString()}).eq("user_id",owner).eq("version",row.version).select("version");
+      if(res.error)throw res.error;
+      if(!res.data.length||meta.rev!==rev){again=true;return}
+      meta.version=row.version+1;
+      if(clash){apply(t,r);message="Combined changes from another device. Check for duplicate trips."}
+    }
+    if(meta.rev===rev)meta.dirty=false;else again=true;
+    saveMeta();note(message);
+  }catch(e){note("Not synced yet. Changes are kept on this device. "+(e.message||""))}
+  finally{busy=false;if(again){again=false;setTimeout(sync,500)}}
+}
+window.onDataChange=()=>{if(!user)return;meta.dirty=true;meta.rev++;saveMeta();sync()};
+function setUser(next){
+  const same=next?.id===user?.id;user=next;
+  document.body.classList.toggle("in",!!user);
+  if(!user||same)return;
+  $("who").textContent="Signed in as "+user.email;
+  if(meta.owner!==user.id){
+    if(meta.owner)apply([],[]);
+    meta={owner:user.id,version:0,dirty:!!(trips.length||regulars.length),rev:0};saveMeta();
+  }
+  sync();
+}
+const say=t=>$("authMsg").textContent=t;
+const creds=()=>({email:$("email").value.trim(),password:$("password").value});
+const back=location.origin+location.pathname;
+if(db){
+  db.auth.onAuthStateChange((event,session)=>setTimeout(()=>{
+    setUser(session?.user||null);
+    if(event==="PASSWORD_RECOVERY"){show("settings");note("Enter a new password under Account.");$("newPass").focus()}
+  }));
+  $("authForm").onsubmit=async e=>{
+    e.preventDefault();say("Signing in…");
+    const {error}=await db.auth.signInWithPassword(creds());
+    say(error?error.message:"");if(!error)$("password").value="";
+  };
+  $("signUp").onclick=async()=>{
+    if(!$("authForm").reportValidity())return;
+    const {error}=await db.auth.signUp({...creds(),options:{emailRedirectTo:back}});
+    say(error?error.message:"Check your email to confirm your account.");
+  };
+  $("forgot").onclick=async()=>{
+    if(!$("email").reportValidity())return;
+    const {error}=await db.auth.resetPasswordForEmail(creds().email,{redirectTo:back});
+    say(error?error.message:"If that account exists, a reset link is on its way.");
+  };
+  $("changePass").onclick=async()=>{
+    if($("newPass").value.length<8){note("Use at least 8 characters.");return}
+    const {error}=await db.auth.updateUser({password:$("newPass").value});
+    note(error?error.message:"Password changed.");$("newPass").value="";
+  };
+  $("signOut").onclick=async()=>{
+    const b=$("signOut");
+    if(meta.dirty&&b.textContent==="Sign out"){b.textContent="Unsynced changes will be lost. Tap again";return}
+    await db.auth.signOut({scope:"local"});
+    setUser(null);meta={owner:null,version:0,dirty:false,rev:0};saveMeta();apply([],[]);
+    b.textContent="Sign out";show("log");
+  };
+  addEventListener("online",sync);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
+}else say("Couldn’t load the sign-in library. Check your connection and reload.");
 </script>
 </body>
 </html>
