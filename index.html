@@ -76,7 +76,7 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <section id="auth">
 <form id="authForm" class="card"><label>Email <input type="email" id="email" autocomplete="username" required></label>
 <label>Password <input type="password" id="password" autocomplete="current-password" minlength="8" required></label>
-<button class="main" id="signIn">Sign in</button><button type="button" id="signUp">Create account</button><button type="button" id="forgot">Forgot password</button></form>
+<div id="captcha"></div><button class="main" id="signIn">Sign in</button><button type="button" id="signUp">Create account</button><button type="button" id="forgot">Forgot password</button></form>
 <p id="authMsg" role="status"></p>
 </section>
 <main>
@@ -86,10 +86,9 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <section id="regular" hidden><h2>Saved Trips</h2><div id="regList"></div><button id="newReg" class="main">New saved trip</button></section>
 <section id="settings" hidden>
 <h2>Settings</h2>
-<p class="mute">Choose how each line’s stations are listed.</p>
-<div class="card" id="lineSorts"></div>
+<details class="card"><summary><b>Station order by line</b></summary><p class="mute">Choose how each line’s stations are listed.</p><div id="lineSorts"></div></details>
 <h2>Station list</h2><div class="card"><p>If stations won’t download, save <a href="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000">this MTA file</a> and load it here.</p><label>Station file <input type="file" id="stationFile" accept=".json"></label></div>
-<h2>Account</h2><div class="card"><p id="who"></p><label>New password <input type="password" id="newPass" autocomplete="new-password" minlength="8"></label><button id="changePass">Change password</button><button id="signOut">Sign out</button></div>
+<h2>Account</h2><div class="card"><p id="who"></p><label>New password <input type="password" id="newPass" autocomplete="new-password" minlength="8"></label><button id="changePass">Change password</button><button id="signOut">Log out</button><button id="delete" class="danger">Delete account</button><div id="confirmDel" hidden><p><b>Are you sure?</b> This permanently deletes your account and all your trips. It can’t be undone.</p><button id="yesDel" class="danger">Yes, delete everything</button><button id="noDel">Cancel</button></div></div>
 <h2>Clean up</h2><button id="dedupe">Remove duplicate trips</button>
 <h2>Backup</h2><button id="export">Download backup</button>
 <label class="file">Restore backup <input type="file" id="import" accept=".json"></label>
@@ -316,7 +315,7 @@ function render(){
   $("summary").replaceChildren(...[["Trips",trips.length],["Lines Ridden",rides],["Transfers",rides-trips.length]].map(([k,n])=>{const c=el("div","card",k);c.prepend(el("b","",n));return c}));
   if(!trips.length)$("stats").append(el("p","mute","Log a trip to see your lines."));
   insights();
-  $("trips").replaceChildren(...[...trips].sort((a,b)=>b.date.localeCompare(a.date)).map(t=>{
+  $("trips").replaceChildren(...[...trips].sort((a,b)=>b.date.localeCompare(a.date)||(a.at||0)-(b.at||0)).map(t=>{
     const card=el("div","card");
     card.append(el("strong","",new Date(t.date+"T12:00").toLocaleDateString("en-US",{weekday:"short",month:"long",day:"numeric",year:"numeric"})));
     const name=savedName(t);card.append(el("div","mute",name?`Saved trip: ${name}`:"New trip"));showRides(card,t.legs);
@@ -361,7 +360,7 @@ $("save").onclick=()=>{
   if(!$("date").value){$("msg").textContent="Choose a date.";return}
   const picked=regulars[$("pick").value];
   const match=picked&&sig(picked.legs)===sig(legs)?picked:regulars.find(g=>sig(g.legs)===sig(legs));
-  const trip={date:$("date").value,legs,saved:match?.name||null};
+  const trip={date:$("date").value,legs,saved:match?.name||null,at:editing?editing.at||0:Date.now()};
   if(editing)trips[trips.indexOf(editing)]=trip;else trips.push(trip);
   $("msg").textContent=store("trips",trips)?"Trip logged.":"This browser blocked saving. Download a backup.";
   reset();render();
@@ -513,6 +512,22 @@ function setUser(next){
 const say=t=>$("authMsg").textContent=t;
 const creds=()=>({email:$("email").value.trim(),password:$("password").value});
 const back=location.origin+location.pathname;
+/* Paste your Cloudflare Turnstile SITE key between the quotes to turn on bot protection */
+const TURNSTILE_SITE_KEY="";
+let token="",widget=null;
+if(TURNSTILE_SITE_KEY){
+  window.onTurnstile=()=>widget=turnstile.render("#captcha",{sitekey:TURNSTILE_SITE_KEY,callback:t=>token=t,"expired-callback":()=>token=""});
+  const sc=document.createElement("script");
+  sc.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstile";
+  document.head.append(sc);
+}
+/* Each token works once, so reset the check after every request */
+async function guarded(run){
+  if(TURNSTILE_SITE_KEY&&!token){say("Please complete the security check first.");return null}
+  const result=await run(token||undefined);
+  token="";if(widget!==null)turnstile.reset(widget);
+  return result;
+}
 if(db){
   db.auth.onAuthStateChange((event,session)=>setTimeout(()=>{
     setUser(session?.user||null);
@@ -520,17 +535,20 @@ if(db){
   }));
   $("authForm").onsubmit=async e=>{
     e.preventDefault();say("Signing in…");
-    const {error}=await db.auth.signInWithPassword(creds());
+    const res=await guarded(captchaToken=>db.auth.signInWithPassword({...creds(),options:{captchaToken}}));
+    if(!res)return;const {error}=res;
     say(error?error.message:"");if(!error)$("password").value="";
   };
   $("signUp").onclick=async()=>{
     if(!$("authForm").reportValidity())return;
-    const {error}=await db.auth.signUp({...creds(),options:{emailRedirectTo:back}});
+    const res=await guarded(captchaToken=>db.auth.signUp({...creds(),options:{emailRedirectTo:back,captchaToken}}));
+    if(!res)return;const {error}=res;
     say(error?error.message:"Check your email to confirm your account.");
   };
   $("forgot").onclick=async()=>{
     if(!$("email").reportValidity())return;
-    const {error}=await db.auth.resetPasswordForEmail(creds().email,{redirectTo:back});
+    const res=await guarded(captchaToken=>db.auth.resetPasswordForEmail(creds().email,{redirectTo:back,captchaToken}));
+    if(!res)return;const {error}=res;
     say(error?error.message:"If that account exists, a reset link is on its way.");
   };
   $("changePass").onclick=async()=>{
@@ -540,10 +558,19 @@ if(db){
   };
   $("signOut").onclick=async()=>{
     const b=$("signOut");
-    if(meta.dirty&&b.textContent==="Sign out"){b.textContent="Unsynced changes will be lost. Tap again";return}
+    if(meta.dirty&&b.textContent==="Log out"){b.textContent="Unsynced changes will be lost. Tap again";return}
     await db.auth.signOut({scope:"local"});
     setUser(null);meta={owner:null,version:0,dirty:false,rev:0};saveMeta();apply([],[]);
-    b.textContent="Sign out";show("log");
+    b.textContent="Log out";show("log");
+  };
+  $("delete").onclick=()=>$("confirmDel").hidden=false;
+  $("noDel").onclick=()=>$("confirmDel").hidden=true;
+  $("yesDel").onclick=async()=>{
+    const {error}=await db.rpc("delete_my_account");
+    if(error){note("Couldn’t delete the account: "+error.message);scrollTo(0,0);return}
+    await db.auth.signOut({scope:"local"});
+    setUser(null);meta={owner:null,version:0,dirty:false,rev:0};saveMeta();apply([],[]);
+    $("confirmDel").hidden=true;show("log");say("Your account and trips were deleted.");
   };
   addEventListener("online",sync);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()});
