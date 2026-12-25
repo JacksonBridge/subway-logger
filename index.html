@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subway Ride Logger</title>
+<style>
+:root{--bg:#eef0f1;--card:#fff;--ink:#141414;--mute:#5d6166;--rule:#c9cdd1;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121416;--card:#1d2023;--ink:#f2f2f2;--mute:#a4a9ae;--rule:#3a3f45;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif}
+header{background:#000;color:#fff;border-top:6px solid #000;box-shadow:inset 0 2px #fff;padding:16px}
+header h1,main{max-width:640px;margin:0 auto}
+h1{font-size:28px}h2{font-size:20px;margin:28px 0 8px}
+main{padding:12px 16px 48px}
+.card,.leg{background:var(--card);border:1px solid var(--rule);padding:12px;margin-bottom:10px}
+.leg{border-left:8px solid var(--c,#888)}
+label{display:block;font-weight:700;margin-bottom:8px}
+label.check{font-weight:400}
+input[type=date],#name,select{display:block;width:100%;font:inherit;padding:8px;margin-top:3px;background:var(--card);color:var(--ink);border:1px solid var(--rule)}
+button,.file{font:inherit;font-weight:700;padding:9px 14px;border:2px solid var(--ink);background:none;color:var(--ink);cursor:pointer;display:inline-block;margin:0 6px 6px 0}
+button.main{background:var(--ink);color:var(--card)}
+:focus-visible{outline:3px solid #0062cf}
+.b{display:inline-grid;place-items:center;min-width:28px;height:28px;border-radius:14px;padding:0 5px;color:#fff;font-weight:700;background:var(--c);margin-right:8px;flex:none}
+.ride{display:flex;align-items:center;border-left:6px solid var(--c);padding:6px 10px;margin:4px 0}
+.mute{color:var(--mute)}#msg{font-weight:700;min-height:1.4em}
+.leg{position:relative;margin:0}
+.leg+.leg{margin-top:46px}
+.leg+.leg::before{content:attr(data-link);position:absolute;left:14px;top:-47px;height:46px;border-left:5px dotted var(--ink);padding-left:16px;font-weight:700;line-height:44px}
+#add{display:block;width:100%;margin:0 0 16px;border:2px dashed var(--mute)}
+.link{margin-left:8px;border-left:4px dotted var(--mute);padding:4px 12px;color:var(--mute)}
+#source{margin-bottom:10px}
+[hidden]{display:none!important}
+#source{display:flex;flex-wrap:wrap;gap:24px}
+#source label{margin:0;white-space:nowrap}
+header nav{max-width:640px;margin:12px auto 0;display:flex;gap:6px}
+header nav button{flex:1;margin:0;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:14px;color:#fff;border-color:#666;background:#000}
+header nav button.main{background:#fff;color:#000;border-color:#fff}
+header svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+body,button,input,select,.file{font-family:Helvetica,"Helvetica Neue",Arial,sans-serif}
+h1{letter-spacing:-.02em}
+header{padding-bottom:12px}
+header nav button{font-size:12px;border:0;border-radius:10px}
+.card,.leg{border-radius:14px;padding:16px;box-shadow:0 2px 10px #0001}
+.leg{border-left-width:8px}
+button,.file{border-radius:999px;border-width:1.5px}
+#save{padding:12px 28px}
+input[type=date],#name,select{border-radius:10px;padding:11px}
+#add{border-radius:14px;padding:12px;margin-top:8px}
+#source{display:grid;grid-template-columns:1fr 1fr;gap:12px;background:none;border:0;box-shadow:none;padding:0}
+#source label{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;padding:20px 8px;background:var(--card);border:2px solid var(--rule);border-radius:16px;font-weight:700;cursor:pointer}
+#source label:has(:checked){background:var(--ink);color:var(--card);border-color:var(--ink)}
+#source label:has(:focus-visible){outline:3px solid #0062cf}
+#source input{position:absolute;opacity:0}
+#source svg,header svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#source svg{width:32px;height:32px}
+#summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#summary div{text-align:center}#summary b{display:block;font-size:30px}
+.bar{height:10px;border-radius:5px;background:var(--c);margin-left:8px}
+#trips .card{position:relative;padding-right:52px}
+.menu{position:absolute;top:8px;right:8px;text-align:right}
+.menu summary{list-style:none;cursor:pointer;font-size:24px;font-weight:700;width:40px;height:40px;line-height:40px;text-align:center;border-radius:20px;margin-left:auto}
+.menu summary::-webkit-details-marker{display:none}
+.menu div{position:absolute;right:0;z-index:5;width:180px;background:var(--card);border:1px solid var(--rule);border-radius:12px;box-shadow:0 6px 20px #0004;padding:6px}
+.menu button{display:block;width:100%;margin:0;border:0;border-radius:8px;text-align:left}
+.danger{color:#d82233}
+#insights .card{display:flex;justify-content:space-between;gap:12px}#insights b{text-align:right}
+</style>
+</head>
+<body>
+<header><h1>Subway Ride Logger</h1><nav><button id="tabLog" class="main"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M9 14h.01M15 14h.01M8 17l-2 4M16 17l2 4"/></svg>Log</button><button id="tabReg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 13v8M8 21h8M5 5h12l3 4-3 4H5z"/></svg>Saved Trips</button><button id="tabBreak"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 5 21M16 3l3 18M8 6h8M7 11h10M6.5 16h11"/></svg>Trip Breakdown</button><button id="tabSet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg>Settings</button></nav>
+</header>
+<main>
+<p id="status" role="status">Loading stations from MTA open data…</p>
+<section id="breakdown" hidden><h2>Trip Breakdown</h2><div id="summary"></div><h2>Insights</h2><div id="insights"></div><h2>Lines you’ve taken</h2><div id="stats"></div></section>
+<section id="regular" hidden><h2>Saved Trips</h2><div id="regList"></div><button id="newReg" class="main">New saved trip</button></section>
+<section id="settings" hidden>
+<h2>Settings</h2>
+<p class="mute">Choose how each line’s stations are listed.</p>
+<div class="card" id="lineSorts"></div>
+<h2>Station list</h2><div class="card"><p>If stations won’t download, save <a href="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000">this MTA file</a> and load it here.</p><label>Station file <input type="file" id="stationFile" accept=".json"></label></div>
+<h2>Backup</h2><button id="export">Download backup</button>
+<label class="file">Restore backup <input type="file" id="import" accept=".json"></label>
+</section>
+<section id="log">
+
+<div class="card" id="source"><label><input type="radio" name="src" value="new"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>New trip</label><label><input type="radio" name="src" value="saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved trip</label></div>
+<div class="card" id="dateBox"><label id="pickWrap">Saved trip <select id="pick"></select></label><label id="dateWrap">Date <input type="date" id="date"></label></div>
+<div class="card" id="nameBox" hidden><label>Name <input id="name" placeholder="Commute to work"></label></div>
+<div id="tripBox"><div id="legs"></div><button id="add">+ Add transfer</button></div>
+<button id="save" class="main">Log trip</button><button id="cancel" hidden>Cancel edit</button>
+<p id="msg" role="status"></p>
+<div id="history">
+<h2>Logged trips</h2><div id="trips"></div>
+</div>
+</section>
+</main>
+<script>
+const API="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000";
+const $=id=>document.getElementById(id);
+const el=(t,cls,text)=>{const e=document.createElement(t);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const COLORS={"1":"#d82233","2":"#d82233","3":"#d82233","4":"#009952","5":"#009952","6":"#009952","7":"#9a38a1",A:"#0062cf",C:"#0062cf",E:"#0062cf",B:"#eb6800",D:"#eb6800",F:"#eb6800",M:"#eb6800",G:"#799534",J:"#8e5c33",Z:"#8e5c33",L:"#7c858c",N:"#b88700",Q:"#b88700",R:"#b88700",W:"#b88700",S:"#6d6e71",SIR:"#08179c"};
+const color=r=>COLORS[r]||"#6d6e71";
+const bullet=r=>{const b=el("span","b",r);b.style.setProperty("--c",color(r));return b};
+let stations=[],trips=load("trips",[]);
+
+function fill(sel,list,first){
+  const old=sel.value;sel.replaceChildren(new Option(first,""));
+  const count={};list.forEach(s=>count[s.stop_name]=(count[s.stop_name]||0)+1);
+  list.forEach(s=>sel.add(new Option(count[s.stop_name]>1?`${s.stop_name} (${s.line})`:s.stop_name,s.gtfs_stop_id)));
+  sel.value=old;
+}
+const byId=id=>stations.find(s=>s.gtfs_stop_id===id);
+const SCHED="https://data.ny.gov/resource/g8es-h7gb.json?";
+const ENDS={"1":["Van Cortlandt Park-242 St","South Ferry"],"2":["Wakefield-241 St","Flatbush Av"],"3":["Harlem-148 St","New Lots Av"],"4":["Woodlawn","Crown Hts-Utica Av"],"5":["Eastchester-Dyre Av","Flatbush Av"],"6":["Pelham Bay Park","Brooklyn Bridge"],"7":["Flushing-Main St","34 St-Hudson Yards"],A:["Inwood-207 St","Far Rockaway / Lefferts Blvd"],B:["Bedford Park Blvd","Brighton Beach"],C:["168 St","Euclid Av"],D:["Norwood-205 St","Coney Island"],E:["Jamaica Center","World Trade Center"],F:["Jamaica-179 St","Coney Island"],G:["Court Sq","Church Av"],J:["Jamaica Center","Broad St"],L:["8 Av","Canarsie"],M:["Forest Hills-71 Av","Middle Village"],N:["Astoria-Ditmars Blvd","Coney Island"],Q:["96 St","Coney Island"],R:["Forest Hills-71 Av","Bay Ridge-95 St"],S:["Grand Central, Franklin Av or Broad Channel","Times Sq, Prospect Park or Rockaway Park"],W:["Astoria-Ditmars Blvd","Whitehall St"],Z:["Jamaica Center","Broad St"],SIR:["St George","Tottenville"]};
+let settings=load("settings",{}),orders=load("orders",{}),editing=null,regulars=load("regulars",[]),regMode=null;
+const get=async q=>{const r=await fetch(SCHED+new URLSearchParams(q));if(!r.ok)throw 0;return r.json()};
+function merge(runs){
+  runs.sort((a,b)=>b.length-a.length);
+  const seq=[...(runs[0]||[])];
+  for(const run of runs.slice(1)){
+    let pos=-1,wait=[];
+    for(const id of run){
+      let i=seq.indexOf(id);
+      if(i<0){if(pos<0)wait.push(id);else seq.splice(++pos,0,id)}
+      else{if(wait.length){seq.splice(i,0,...wait);i+=wait.length;wait=[]}pos=i}
+    }
+    seq.push(...wait);
+  }
+  return seq;
+}
+/* Southbound stop sequence for a line, from the MTA's published schedules */
+async function lineOrder(r){
+  const month=new Date().toISOString().slice(0,7);
+  if(orders[r]&&orders[r].month===month)return orders[r].ids;
+  const codes=r==="S"?["GS","FS","H"]:r==="SIR"?["SI","SIR"]:[r,r+"X"];
+  const where=`trip_line in(${codes.map(c=>`'${c}'`)}) AND direction='S'`;
+  const [sample]=await get({$where:where,$order:"service_date DESC",$limit:1});
+  const key=re=>Object.keys(sample).find(k=>re.test(k));
+  const stop=key(/stop_id/),trip=key(/train_id|trip_id/),seq=key(/stop_order|stop_sequence/);
+  if(!stop||!trip||!seq)throw 0;
+  const rows=await get({$where:`${where} AND service_date='${sample.service_date}'`,$limit:30000});
+  const runs={};
+  rows.forEach(x=>(runs[x[trip]+x.trip_line]||=[]).push(x));
+  const ids=merge(Object.values(runs).map(a=>a.sort((x,y)=>x[seq]-y[seq]).map(x=>x[stop].length>3?x[stop].replace(/[NS]$/,""):x[stop])));
+  if(!ids.length)throw 0;
+  orders[r]={month,ids};store("orders",orders);return ids;
+}
+async function sortList(list,r){
+  const abc=(a,b)=>a.stop_name.localeCompare(b.stop_name,"en",{numeric:true});
+  list.sort(abc);
+  const mode=settings.lines?.[r]||(settings.sort==="order"?settings.dir:"alpha");
+  if(mode==="alpha"||!r)return list;
+  const sign=mode==="S"?1:-1;
+  try{
+    const ids=await lineOrder(r).catch(e=>{if(orders[r])return orders[r].ids;throw e});
+    const rank=s=>{const i=ids.indexOf(s.gtfs_stop_id);return i<0?1e6:i*sign};
+    $("status").textContent="";
+    return list.sort((a,b)=>rank(a)-rank(b));
+  }catch{
+    $("status").textContent="Couldn’t load the MTA’s station order, so stations are sorted by map position (approximate).";
+    const pos=x=>r==="L"?+x.gtfs_longitude:r==="7"?-x.gtfs_longitude:-x.gtfs_latitude;
+    return list.sort((a,b)=>sign*(pos(a)-pos(b)));
+  }
+}
+
+function addLeg(saved){
+  const prev=$("legs").lastElementChild;
+  const box=el("div","leg");
+  const field=(text,node)=>{const l=el("label","",text);l.append(node);box.append(l);return node};
+  const line=field("Line",el("select")),from=field("From",el("select")),to=field("To",el("select"));
+  const all=el("input");all.type="checkbox";
+  const wrap=el("label","check");wrap.append(all," Show all stations (for reroutes and service changes)");box.append(wrap);
+  line.add(new Option("Choose a line",""));
+  [...new Set(stations.flatMap(s=>s.daytime_routes.split(" ")))].sort().forEach(r=>line.add(new Option(r,r)));
+  let auto=!saved;
+  from.onchange=()=>auto=false;
+  const prevEnd=()=>{const p=box.previousElementSibling||($("legs").contains(box)?null:prev);return p&&byId(p.querySelectorAll("select")[2].value)};
+  const refresh=async()=>{
+    const r=line.value,end=prevEnd();
+    if(!r){fill(from,end?[end]:[],"Choose a station");fill(to,[],"Choose a line first");if(end&&auto)from.value=end.gtfs_stop_id;return}
+    box.style.setProperty("--c",color(r));
+    const list=await sortList(stations.filter(s=>r&&(all.checked||s.daytime_routes.split(" ").includes(r))),r);
+    if(line.value!==r)return;
+    fill(from,list,"Choose a station");fill(to,list,"Choose a station");
+    if(saved){from.value=saved.fromId;to.value=saved.toId;saved=null}
+    else if(end&&(auto||!from.value)){
+      const match=list.find(s=>s.gtfs_stop_id===end.gtfs_stop_id)||list.find(s=>s.complex_id===end.complex_id)||list.find(s=>s.stop_name===end.stop_name);
+      if(match)from.value=match.gtfs_stop_id;
+    }
+  };
+  if(saved){
+    line.value=saved.line;
+    all.checked=[saved.fromId,saved.toId].some(id=>!byId(id)?.daytime_routes.split(" ").includes(saved.line));
+  }
+  box.refresh=()=>refresh().then(sync);line.onchange=all.onchange=box.refresh;
+  const clr=el("button","","Clear ride"),x=el("button","rm","Remove ride");
+  clr.onclick=()=>{
+    saved=null;auto=false;all.checked=false;line.value=from.value=to.value="";
+    box.refresh().then(()=>box.nextElementSibling?.refresh());
+  };
+  x.onclick=()=>box.remove();
+  box.append(clr,x);$("legs").append(box);
+  const wait=saved?null:prev?.ready;
+  box.ready=(wait?wait.then(refresh):refresh()).then(sync);
+}
+function today(){const n=new Date();return new Date(n-n.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+function reset(){
+  editing=regMode=null;$("legs").replaceChildren();$("date").value=today();$("pick").value="";
+  $("save").textContent="Log trip";$("cancel").hidden=true;formMode(false);source(null);$("source").hidden=false;
+  if(stations.length)addLeg();
+}
+function sync(){
+  const boxes=[...$("legs").children];
+  boxes.forEach((b,i)=>{
+    b.querySelector(".rm").hidden=boxes.length<2;
+    if(!i)return;
+    const end=byId(boxes[i-1].querySelectorAll("select")[2].value),start=byId(b.querySelectorAll("select")[1].value);
+    b.dataset.link=end&&start&&end.complex_id===start.complex_id?`Transfer at ${end.stop_name}`:"Transfer";
+  });
+}
+function source(mode){
+  document.querySelectorAll("[name=src]").forEach(i=>i.checked=i.value===mode);
+  const ready=mode==="new"||(mode==="saved"&&$("pick").value!=="");
+  $("dateBox").hidden=!mode;$("pickWrap").hidden=mode!=="saved";$("dateWrap").hidden=!ready;
+  $("tripBox").hidden=$("save").hidden=!ready;
+}
+const sig=legs=>legs.map(l=>[l.line,l.fromId,l.toId].join()).join("|");
+/* Name of the saved trip a logged trip came from, if any */
+const savedName=t=>t.saved!==undefined?t.saved:regulars.find(g=>sig(g.legs)===sig(t.legs))?.name||null;
+/* Rides in a saved card, joined by their transfers */
+function showRides(card,legs){
+  legs.forEach((l,i)=>{
+    if(i)card.append(el("div","link",legs[i-1].to===l.from?`Transfer at ${l.from}`:"Transfer"));
+    const d=el("div","ride");d.style.setProperty("--c",color(l.line));d.append(bullet(l.line),`${l.from} to ${l.to}`);card.append(d);
+  });
+}
+function formMode(reg){$("dateBox").hidden=reg;$("history").hidden=reg;$("nameBox").hidden=!reg}
+function editRegular(item){
+  if(!stations.length){$("msg").textContent="";alertText("Stations need to load first.");return}
+  reset();regMode={item};formMode(true);$("source").hidden=true;$("tripBox").hidden=$("save").hidden=false;$("name").value=item?item.name:"";
+  if(item){$("legs").replaceChildren();item.legs.forEach(l=>addLeg(l))}
+  $("save").textContent="Save this trip";$("cancel").hidden=false;$("msg").textContent="";
+  show("log","tabReg");
+}
+const alertText=t=>$("status").textContent=t;
+function renderRegulars(){
+  $("pick").replaceChildren(new Option(regulars.length?"Choose one":"None saved yet",""),...regulars.map((g,i)=>new Option(g.name,i)));
+  $("regList").replaceChildren(...regulars.map(g=>{
+    const card=el("div","card");card.append(el("strong","",g.name));
+    showRides(card,g.legs);
+    const ed=el("button","","Edit"),x=el("button","","Delete");
+    ed.onclick=()=>editRegular(g);
+    x.onclick=()=>{if(x.textContent==="Delete"){x.textContent="Tap again to delete";return}regulars=regulars.filter(v=>v!==g);store("regulars",regulars);renderRegulars()};
+    card.append(ed,x);return card;
+  }));
+  if(!regulars.length)$("regList").append(el("p","mute","No saved trips yet."));
+}
+function edit(t,transfer){
+  if(!stations.length){$("msg").textContent="Stations need to load before you can edit.";return}
+  reset();editing=t;$("legs").replaceChildren();$("date").value=t.date;
+  t.legs.forEach(l=>addLeg(l));if(transfer)addLeg();
+  const i=regulars.findIndex(g=>g.name===savedName(t));
+  $("pick").value=i<0?"":i;source(i<0?"new":"saved");
+  $("save").textContent="Save changes";$("cancel").hidden=false;$("msg").textContent="Editing a saved trip.";
+  (transfer?$("legs").lastElementChild:$("date")).scrollIntoView();
+}
+
+function insights(){
+  const station=(id,name)=>{
+    const s=byId(id);if(!s)return[name,name];
+    const twin=stations.some(x=>x.stop_name===name&&x.complex_id!==s.complex_id);
+    return[s.complex_id,twin?`${name} (${s.daytime_routes})`:name];
+  };
+  const top=pairs=>{
+    const m=new Map();pairs.forEach(([k,label])=>{const v=m.get(k)||{label,n:0};v.n++;m.set(k,v)});
+    const max=Math.max(0,...[...m.values()].map(v=>v.n));
+    if(!max)return"Not enough data yet";
+    const best=[...m.values()].filter(v=>v.n===max);
+    return`${best.slice(0,3).map(v=>v.label).join(", ")}${best.length>3?" and others":""} (${max}×)`;
+  };
+  const day=d=>new Date(d+"T12:00").toLocaleDateString("en-US",{weekday:"long"});
+  const rows=[
+    ["Most common station",top(trips.flatMap(t=>[...new Map(t.legs.flatMap(l=>[station(l.fromId,l.from),station(l.toId,l.to)]))]))],
+    ["Most common transfer station",top(trips.flatMap(t=>t.legs.slice(1).map((l,i)=>{const a=station(t.legs[i].toId,t.legs[i].to);return a[0]===station(l.fromId,l.from)[0]?a:null}).filter(Boolean)))],
+    ["Most used line",top(trips.flatMap(t=>t.legs.map(l=>[l.line,l.line])))],
+    ["Most common route",top(trips.map(t=>{const a=t.legs[0],b=t.legs[t.legs.length-1],x=station(a.fromId,a.from),y=station(b.toId,b.to);return[x[0]+">"+y[0],`${x[1]} to ${y[1]}`]}))],
+    ["Busiest day of the week",top(trips.map(t=>[day(t.date),day(t.date)]))],
+    ["Most used saved trip",top(trips.map(savedName).filter(Boolean).map(n=>[n,n]))],
+    ["Trips this month",String(trips.filter(t=>t.date.startsWith(today().slice(0,7))).length)]
+  ];
+  $("insights").replaceChildren(...rows.map(([k,v])=>{const c=el("div","card",k);c.append(el("b","",v));return c}));
+}
+document.addEventListener("click",e=>document.querySelectorAll(".menu[open]").forEach(m=>{if(!m.contains(e.target))m.open=false}));
+
+function render(){
+  const tally={};
+  trips.forEach(t=>t.legs.forEach(l=>tally[l.line]=(tally[l.line]||0)+1));
+  $("stats").replaceChildren(...Object.entries(tally).sort((a,b)=>b[1]-a[1]).map(([r,n])=>{const d=el("div","ride");d.style.setProperty("--c",color(r));const bar=el("span","bar");bar.style.width=`${n/Math.max(...Object.values(tally))*60}%`;d.append(bullet(r),`${n} ride${n>1?"s":""}`,bar);return d}));
+  const rides=trips.reduce((n,t)=>n+t.legs.length,0);
+  $("summary").replaceChildren(...[["Trips",trips.length],["Lines Ridden",rides],["Transfers",rides-trips.length]].map(([k,n])=>{const c=el("div","card",k);c.prepend(el("b","",n));return c}));
+  if(!trips.length)$("stats").append(el("p","mute","Log a trip to see your lines."));
+  insights();
+  $("trips").replaceChildren(...[...trips].sort((a,b)=>b.date.localeCompare(a.date)).map(t=>{
+    const card=el("div","card");
+    card.append(el("strong","",new Date(t.date+"T12:00").toLocaleDateString("en-US",{weekday:"short",month:"long",day:"numeric",year:"numeric"})));
+    const name=savedName(t);card.append(el("div","mute",name?`Saved trip: ${name}`:"New trip"));showRides(card,t.legs);
+    const menu=el("details","menu"),dots=el("summary","","⋮"),list=el("div");
+    dots.setAttribute("aria-label","Trip actions");menu.append(dots,list);
+    const button=(text,run,cls)=>{const b=el("button",cls,text);b.onclick=run;return b};
+    const actions=()=>list.replaceChildren(
+      button("Edit Trip",()=>{menu.open=false;edit(t)}),
+      button("Add Transfer",()=>{menu.open=false;edit(t,true)}),
+      button("Delete Trip",e=>{
+        e.stopPropagation();
+        list.replaceChildren(el("strong","","Are you sure?"),
+          button("Yes, delete",()=>{trips=trips.filter(v=>v!==t);if(editing===t)reset();store("trips",trips);render()},"danger"),
+          button("Cancel",ev=>{ev.stopPropagation();actions()}));
+      },"danger"));
+    actions();menu.ontoggle=()=>{if(!menu.open)actions()};
+    card.append(menu);return card;
+  }));
+  if(!trips.length)$("trips").append(el("p","mute","No trips yet. Log your first ride above."));
+}
+
+$("add").onclick=()=>stations.length&&addLeg();
+$("save").onclick=()=>{
+  const legs=[];
+  for(const box of $("legs").children){
+    const [line,from,to]=[...box.querySelectorAll("select")];
+    if(!line.value||!from.value||!to.value||from.value===to.value){$("msg").textContent="Give every ride a line and two different stations.";return}
+    legs.push({line:line.value,from:byId(from.value).stop_name,to:byId(to.value).stop_name,fromId:from.value,toId:to.value});
+  }
+  if(!legs.length){$("msg").textContent="Add at least one ride.";return}
+  if(regMode){
+    const name=$("name").value.trim();
+    if(!name){$("msg").textContent="Give this trip a name.";return}
+    if(regulars.some(g=>g!==regMode.item&&g.name===name)){$("msg").textContent="You already have a saved trip with that name.";return}
+    const item={name,legs};
+    if(regMode.item){const old=regMode.item.name;trips.forEach(t=>{if(savedName(t)===old)t.saved=name});store("trips",trips)}
+    if(regMode.item)regulars[regulars.indexOf(regMode.item)]=item;else regulars.push(item);
+    const ok=store("regulars",regulars);
+    reset();renderRegulars();render();show("regular");
+    alertText(ok?"":"This browser blocked saving. Download a backup.");return;
+  }
+  if(!$("date").value){$("msg").textContent="Choose a date.";return}
+  const picked=regulars[$("pick").value];
+  const match=picked&&sig(picked.legs)===sig(legs)?picked:regulars.find(g=>sig(g.legs)===sig(legs));
+  const trip={date:$("date").value,legs,saved:match?.name||null};
+  if(editing)trips[trips.indexOf(editing)]=trip;else trips.push(trip);
+  $("msg").textContent=store("trips",trips)?"Trip logged.":"This browser blocked saving. Download a backup.";
+  reset();render();
+};
+$("export").onclick=()=>{const a=el("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({trips,regulars})],{type:"application/json"}));a.download="subway-trips.json";a.click()};
+$("import").onchange=async e=>{
+  try{
+    const file=JSON.parse(await e.target.files[0].text()),data=Array.isArray(file)?file:file.trips;
+    const reg=file.regulars||regulars;
+    if(!reg.every(g=>typeof g.name==="string"&&Array.isArray(g.legs)))throw 0;
+    if(!data.every(t=>typeof t.date==="string"&&Array.isArray(t.legs)))throw 0;
+    trips=data;regulars=reg;store("trips",trips);store("regulars",regulars);renderRegulars();reset();render();$("msg").textContent="Backup restored.";
+  }catch{$("msg").textContent="That file isn’t a ride log backup."}
+};
+
+function show(view,tab){
+  for(const v of ["log","breakdown","regular","settings"])$(v).hidden=v!==view;
+  const on=tab||{log:"tabLog",regular:"tabReg",breakdown:"tabBreak",settings:"tabSet"}[view];
+  for(const t of ["tabLog","tabReg","tabBreak","tabSet"])$(t).className=t===on?"main":"";
+}
+document.querySelectorAll("[name=src]").forEach(i=>i.onchange=()=>{
+  if(!editing){const d=$("date").value;reset();$("date").value=d}
+  $("pick").value="";source(i.value);
+  $("msg").textContent=i.value==="saved"&&!regulars.length?"Save one first under the Saved Trips tab.":"";
+});
+$("tabLog").onclick=()=>{if(regMode)reset();show("log")};
+$("tabReg").onclick=()=>{if(regMode)reset();show("regular")};
+$("tabBreak").onclick=()=>{if(regMode)reset();show("breakdown")};
+$("tabSet").onclick=()=>show("settings");
+$("newReg").onclick=()=>editRegular();
+$("pick").onchange=()=>{
+  const g=regulars[$("pick").value];
+  if(!g||!stations.length){source("saved");return}
+  $("legs").replaceChildren();g.legs.forEach(l=>addLeg(l));source("saved");$("msg").textContent="Check the date, then save.";
+};
+$("legs").addEventListener("change",e=>{
+  const box=e.target.closest(".leg");
+  if(box&&e.target===box.querySelectorAll("select")[2])box.nextElementSibling?.refresh();
+  sync();
+});
+$("cancel").onclick=()=>{const reg=regMode;reset();if(reg)show("regular");else $("msg").textContent="Edit cancelled."};
+new MutationObserver(sync).observe($("legs"),{childList:true});
+
+const lineMode=r=>settings.lines?.[r]||(settings.sort==="order"?settings.dir:"alpha");
+for(const r of Object.keys(ENDS)){
+  const row=el("label","ride"),sel=el("select");
+  row.style.setProperty("--c",color(r));
+  sel.add(new Option("Alphabetical","alpha"));
+  sel.add(new Option("Start at "+ENDS[r][0],"S"));sel.add(new Option("Start at "+ENDS[r][1],"N"));
+  sel.value=lineMode(r);
+  sel.onchange=()=>{
+    const lines=Object.fromEntries(Object.keys(ENDS).map(k=>[k,lineMode(k)]));
+    lines[r]=sel.value;settings={lines};store("settings",settings);$("status").textContent="";
+    [...$("legs").children].forEach(b=>b.refresh());
+  };
+  row.append(bullet(r),sel);$("lineSorts").append(row);
+}
+
+$("stationFile").onchange=async e=>{
+  try{
+    const list=JSON.parse(await e.target.files[0].text());
+    if(!list.every(x=>x.gtfs_stop_id&&x.stop_name&&typeof x.daytime_routes==="string")||!list.length)throw 0;
+    stations=list;store("stations",list);reset();$("status").textContent="Station list loaded.";
+  }catch{$("status").textContent="That isn’t the MTA station file."}
+};
+
+async function init(){
+  $("date").value=today();
+  render();renderRegulars();
+  const download=async()=>{
+    const r=await fetch(API);if(!r.ok)throw 0;
+    const list=await r.json();if(!list.length)throw 0;
+    stations=list;store("stations",list);
+  };
+  stations=load("stations",[]);
+  if(stations.length){$("status").textContent="";addLeg();render();download().then(render).catch(()=>{});return}
+  try{await download();$("status").textContent="";addLeg();render()}
+  catch{$("status").textContent="Couldn’t download stations yet. Connect to the internet and reload, or load a station file in Settings."}
+}
+init();
+</script>
+</body>
+</html>
