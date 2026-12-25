@@ -89,6 +89,7 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 <form id="authForm" class="card"><label>Email <input type="email" id="email" autocomplete="username" required></label>
 <label>Password <input type="password" id="password" autocomplete="current-password" minlength="8" required></label>
 <div id="captcha"></div><button class="main" id="signIn">Sign in</button><button type="button" id="signUp">Create account</button><button type="button" id="forgot">Forgot password</button></form>
+<button id="guest">View as guest</button><p class="mute">No account needed. Guest trips stay in this browser.</p>
 <p id="authMsg" role="status"></p>
 </section>
 <main>
@@ -123,8 +124,11 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 const API="https://data.ny.gov/resource/39hk-dx4f.json?$limit=1000";
 const $=id=>document.getElementById(id);
 const el=(t,cls,text)=>{const e=document.createElement(t);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
-const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}};
-const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+let guest=false;
+try{if(location.hash.includes("access_token"))localStorage.removeItem("guest");guest=localStorage.getItem("guest")==="1"}catch{}
+const slot=k=>guest&&["trips","regulars","settings"].includes(k)?"guest_"+k:k;
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(slot(k)))||d}catch{return d}};
+const put=(k,v)=>{try{localStorage.setItem(slot(k),JSON.stringify(v));return true}catch{return false}};
 const store=(k,v)=>{const ok=put(k,v);if(k==="trips"||k==="regulars")setTimeout(()=>window.onDataChange?.());return ok};
 const COLORS={"1":"#d82233","2":"#d82233","3":"#d82233","4":"#009952","5":"#009952","6":"#009952","7":"#9a38a1",A:"#0062cf",C:"#0062cf",E:"#0062cf",B:"#eb6800",D:"#eb6800",F:"#eb6800",M:"#eb6800",G:"#799534",J:"#8e5c33",Z:"#8e5c33",L:"#7c858c",N:"#b88700",Q:"#b88700",R:"#b88700",W:"#b88700",S:"#6d6e71",SIR:"#08179c"};
 const color=r=>COLORS[r]||"#6d6e71";
@@ -590,7 +594,15 @@ async function guarded(run){
   token="";if(widget!==null)turnstile.reset(widget);
   return result;
 }
-if(db){
+$("guest").onclick=()=>{
+  try{localStorage.setItem("guest","1");location.reload()}catch{say("This browser is blocking storage, so guest mode isn’t available.")}
+};
+if(guest){
+  document.body.classList.add("in");note("Guest mode: trips are saved only in this browser.");
+  const exit=el("button","","Exit guest mode");
+  exit.onclick=()=>{localStorage.removeItem("guest");location.reload()};
+  $("who").parentElement.replaceChildren(el("p","","You’re viewing as a guest."),exit);
+}else if(db){
   db.auth.onAuthStateChange((event,session)=>setTimeout(()=>{
     setUser(session?.user||null);
     if(event==="PASSWORD_RECOVERY"){show("settings");note("Enter a new password under Account.");$("newPass").focus()}
