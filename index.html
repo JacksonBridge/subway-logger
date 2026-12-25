@@ -80,6 +80,12 @@ body:not(.in) header nav,body:not(.in) main,body.in #auth{display:none!important
 .day input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .menu button:disabled{opacity:.35;cursor:default}
 #trips .card{min-height:64px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.modes label{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:12px;border:2px solid var(--rule);border-radius:14px;cursor:pointer}
+.modes label:has(:checked){background:var(--ink);color:var(--card);border-color:var(--ink)}
+.modes label:has(:focus-visible){outline:3px solid #0062cf}
+.modes input{position:absolute;opacity:0}
+.modes svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 </style>
 </head>
 <body>
@@ -131,7 +137,7 @@ const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(slot(k)))||d}catch
 const put=(k,v)=>{try{localStorage.setItem(slot(k),JSON.stringify(v));return true}catch{return false}};
 const store=(k,v)=>{const ok=put(k,v);if(k==="trips"||k==="regulars")setTimeout(()=>window.onDataChange?.());return ok};
 const COLORS={"1":"#d82233","2":"#d82233","3":"#d82233","4":"#009952","5":"#009952","6":"#009952","7":"#9a38a1",A:"#0062cf",C:"#0062cf",E:"#0062cf",B:"#eb6800",D:"#eb6800",F:"#eb6800",M:"#eb6800",G:"#799534",J:"#8e5c33",Z:"#8e5c33",L:"#7c858c",N:"#b88700",Q:"#b88700",R:"#b88700",W:"#b88700",S:"#6d6e71",SIR:"#08179c"};
-const color=r=>COLORS[r]||"#6d6e71";
+const color=r=>COLORS[r]||(r?"#0039a6":"#6d6e71"); // anything else is a bus route
 const bullet=r=>{const b=el("span","b",r);b.style.setProperty("--c",color(r));return b};
 let viewDate=today(),stations=[],trips=load("trips",[]);
 
@@ -230,20 +236,102 @@ function searchable(sel,name){
   show();
 }
 
+const BUS_SETS=["ai5j-txmn","2ucp-7wg5"];
+async function busGet(q){
+  for(const id of BUS_SETS){
+    try{
+      const r=await fetch(`https://data.ny.gov/resource/${id}.json?`+new URLSearchParams(q));
+      if(!r.ok)continue;
+      const rows=await r.json();if(rows.length)return rows;
+    }catch{}
+  }
+  throw 0;
+}
+/* Saved for a month; an older copy is used if the download fails */
+async function cached(key,make){
+  const month=today().slice(0,7),old=load(key,null);
+  if(old?.month===month)return old.data;
+  try{const data=await make();put(key,{month,data});return data}
+  catch(e){if(old)return old.data;throw e}
+}
+const natural=(a,b)=>a.localeCompare(b,"en",{numeric:true});
+const busRoutes=()=>cached("busRoutes",async()=>{
+  const rows=await busGet({$select:"route_id,route_short_name",$group:"route_id,route_short_name",$limit:2000});
+  return rows.map(x=>[x.route_id,x.route_short_name||x.route_id]).sort((a,b)=>natural(a[1],b[1]));
+});
+const busStops=id=>cached("bus:"+id,async()=>{
+  const rows=await busGet({$where:`route_id='${id.replace(/'/g,"''")}'`,$limit:20000});
+  const keys=[...new Set(rows.flatMap(Object.keys))],key=(...res)=>res.map(re=>keys.find(k=>re.test(k))).find(Boolean);
+  const dirKey=key(/^direction$/,/direction/),idKey=key(/^stop_id$/,/stop_id/),nameKey=key(/stop_name/),seqKey=key(/sequence|stop_order/),headKey=key(/headsign|destination/);
+  if(!idKey||!nameKey)throw 0;
+  const dirs=new Map();
+  rows.forEach(x=>{
+    const d=String(x[dirKey]??"");
+    if(!dirs.has(d))dirs.set(d,{head:x[headKey],stops:new Map()});
+    dirs.get(d).stops.set(x[idKey],{id:x[idKey],name:x[nameKey],seq:+x[seqKey]||0});
+  });
+  return[...dirs].map(([d,v])=>{
+    const list=[...v.stops.values()].sort((a,b)=>seqKey?a.seq-b.seq:natural(a.name,b.name));
+    const label=v.head?`Toward ${v.head}`:seqKey?`Toward ${list[list.length-1].name}`:`Direction ${d||"(all stops)"}`;
+    return{key:d||"all",label,stops:list.map(x=>[x.id,x.name])};
+  });
+});
+function options(sel,pairs,first){
+  const old=sel.value;
+  sel.replaceChildren(new Option(first,""),...pairs.map(([v,t])=>new Option(t,v)));
+  sel.value=old;
+}
+let legCount=0;
+
 function addLeg(saved){
   const prev=$("legs").lastElementChild;
   const box=el("div","leg");
   const field=(text,node)=>{const l=el("div","field",text);l.append(node);box.append(l);searchable(node,text);return node};
-  const line=field("Line",el("select")),from=field("From",el("select")),to=field("To",el("select"));
+  const modes=el("div","modes"),group="mode"+(++legCount);
+  for(const [value,label,icon] of [["train","Train",'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M9 14h.01M15 14h.01M8 17l-2 4M16 17l2 4"/></svg>'],["bus","Bus",'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M3 11h18M9 5v6M15 5v6M7 17v3M17 17v3"/></svg>']]){
+    const l=el("label"),i=el("input");i.type="radio";i.name=group;i.value=value;
+    l.innerHTML=icon;l.prepend(i);l.append(label);modes.append(l);
+  }
+  box.append(modes);box.mode=saved?.mode||"train";
+  const line=field("Line",el("select")),dir=field("Direction",el("select")),from=field("From",el("select")),to=field("To",el("select"));
   const all=el("input");all.type="checkbox";
   const wrap=el("label","check");wrap.append(all," Show all stations (for reroutes and service changes)");box.append(wrap);
-  line.add(new Option("Choose a line",""));
-  [...new Set(stations.flatMap(s=>s.daytime_routes.split(" ")))].sort().forEach(r=>line.add(new Option(r,r)));
+  box.f={line,dir,from,to};
+  const trainLines=[...new Set(stations.flatMap(s=>s.daytime_routes.split(" ")))].sort().map(r=>[r,r]);
+  function showMode(){
+    const bus=box.mode==="bus";
+    modes.querySelectorAll("input").forEach(i=>i.checked=i.value===box.mode);
+    line.closest(".field").firstChild.textContent=bus?"Route":"Line";
+    dir.closest(".field").hidden=!bus;wrap.hidden=bus;
+    options(line,bus?[]:trainLines,bus?"Loading routes…":"Choose a line");
+  }
+  async function busRefresh(){
+    if(line.options.length<2){
+      try{const routes=await busRoutes();if(box.mode!=="bus")return;options(line,routes,"Choose a route")}
+      catch{options(line,[],"Routes unavailable");$("status").textContent="Couldn’t load bus routes. Check your connection and try again.";return}
+    }
+    if(saved&&!line.value)line.value=saved.routeId;
+    const r=line.value;
+    box.style.setProperty("--c",color(r&&"bus"));
+    let data=[];
+    if(r){
+      try{data=await busStops(r)}catch{$("status").textContent="Couldn’t load stops for this route."}
+      if(line.value!==r||box.mode!=="bus")return;
+    }
+    options(dir,data.map(d=>[d.key,d.label]),r?"Choose a direction":"Choose a route first");
+    if(saved)dir.value=saved.dir;
+    const stops=data.find(d=>d.key===dir.value)?.stops||[];
+    const hint=dir.value?"Choose a stop":"Choose a direction first";
+    options(from,stops,hint);options(to,stops,hint);
+    if(saved&&stops.length){from.value=saved.fromId;to.value=saved.toId;saved=null}
+  }
   let auto=!saved;
   from.onchange=()=>auto=false;
-  const prevEnd=()=>{const p=box.previousElementSibling||($("legs").contains(box)?null:prev);return p&&byId(p.querySelectorAll("select")[2].value)};
+  const prevEnd=()=>{const p=box.previousElementSibling||($("legs").contains(box)?null:prev);return p&&byId(p.f.to.value)};
   const refresh=async()=>{
+    if(box.mode==="bus")return busRefresh();
     const r=line.value,end=prevEnd();
+    box.style.setProperty("--c",color(r));
     if(!r){fill(from,end?[end]:[],"Choose a station");fill(to,[],"Choose a line first");if(end&&auto)from.value=end.gtfs_stop_id;return}
     box.style.setProperty("--c",color(r));
     const list=await sortList(stations.filter(s=>r&&(all.checked||s.daytime_routes.split(" ").includes(r))),r);
@@ -255,18 +343,25 @@ function addLeg(saved){
       if(match)from.value=match.gtfs_stop_id;
     }
   };
-  if(saved){
+  modes.onchange=e=>{
+    box.mode=e.target.value;saved=null;auto=true;all.checked=false;
+    line.value=dir.value=from.value=to.value="";showMode();box.refresh();
+  };
+  dir.onchange=()=>box.refresh();
+  if(saved&&box.mode==="train"){
     line.value=saved.line;
     all.checked=[saved.fromId,saved.toId].some(id=>!byId(id)?.daytime_routes.split(" ").includes(saved.line));
   }
-  box.refresh=()=>refresh().then(sync);line.onchange=all.onchange=box.refresh;
+  box.refresh=()=>refresh().then(sync);
+  const restore=saved&&box.mode==="train"?saved.line:null;line.onchange=all.onchange=box.refresh;
   const clr=el("button","","Clear ride"),x=el("button","rm","Remove ride");
   clr.onclick=()=>{
-    saved=null;auto=false;all.checked=false;line.value=from.value=to.value="";
+    saved=null;auto=false;all.checked=false;line.value=dir.value=from.value=to.value="";
     box.refresh().then(()=>box.nextElementSibling?.refresh());
   };
   x.onclick=()=>box.remove();
   box.append(clr,x);$("legs").append(box);
+  showMode();if(restore)line.value=restore;
   const wait=saved?null:prev?.ready;
   box.ready=(wait?wait.then(refresh):refresh()).then(sync);
 }
@@ -281,7 +376,7 @@ function sync(){
   boxes.forEach((b,i)=>{
     b.querySelector(".rm").hidden=boxes.length<2;
     if(!i)return;
-    const end=byId(boxes[i-1].querySelectorAll("select")[2].value),start=byId(b.querySelectorAll("select")[1].value);
+    const end=byId(boxes[i-1].f.to.value),start=byId(b.f.from.value);
     b.dataset.link=end&&start&&end.complex_id===start.complex_id?`Transfer at ${end.stop_name}`:"Transfer";
   });
 }
@@ -347,7 +442,7 @@ function insights(){
   };
   const day=d=>new Date(d+"T12:00").toLocaleDateString("en-US",{weekday:"long"});
   const rows=[
-    ["Most common station",top(trips.flatMap(t=>[...new Map(t.legs.flatMap(l=>[station(l.fromId,l.from),station(l.toId,l.to)]))]))],
+    ["Most common station or stop",top(trips.flatMap(t=>[...new Map(t.legs.flatMap(l=>[station(l.fromId,l.from),station(l.toId,l.to)]))]))],
     ["Most common transfer station",top(trips.flatMap(t=>t.legs.slice(1).map((l,i)=>{const a=station(t.legs[i].toId,t.legs[i].to);return a[0]===station(l.fromId,l.from)[0]?a:null}).filter(Boolean)))],
     ["Most used line",top(trips.flatMap(t=>t.legs.map(l=>[l.line,l.line])))],
     ["Most common route",top(trips.map(t=>{const a=t.legs[0],b=t.legs[t.legs.length-1],x=station(a.fromId,a.from),y=station(b.toId,b.to);return[x[0]+">"+y[0],`${x[1]} to ${y[1]}`]}))],
@@ -401,9 +496,11 @@ $("add").onclick=()=>stations.length&&addLeg();
 $("save").onclick=()=>{
   const legs=[];
   for(const box of $("legs").children){
-    const [line,from,to]=[...box.querySelectorAll("select")];
-    if(!line.value||!from.value||!to.value||from.value===to.value){$("msg").textContent="Give every ride a line and two different stations.";return}
-    legs.push({line:line.value,from:byId(from.value).stop_name,to:byId(to.value).stop_name,fromId:from.value,toId:to.value});
+    const {line,dir,from,to}=box.f;
+    if(!line.value||!from.value||!to.value||from.value===to.value){$("msg").textContent="Give every ride a line or route and two different stops.";return}
+    const text=sel=>sel.options[sel.selectedIndex].text;
+    if(box.mode==="bus")legs.push({mode:"bus",line:text(line),routeId:line.value,dir:dir.value,from:text(from),to:text(to),fromId:from.value,toId:to.value});
+    else legs.push({line:line.value,from:byId(from.value).stop_name,to:byId(to.value).stop_name,fromId:from.value,toId:to.value});
   }
   if(!legs.length){$("msg").textContent="Add at least one ride.";return}
   if(regMode){
@@ -459,7 +556,7 @@ $("pick").onchange=()=>{
 };
 $("legs").addEventListener("change",e=>{
   const box=e.target.closest(".leg");
-  if(box&&e.target===box.querySelectorAll("select")[2])box.nextElementSibling?.refresh();
+  if(box&&e.target===box.f.to)box.nextElementSibling?.refresh();
   sync();
 });
 $("cancel").onclick=()=>{const reg=regMode;reset();if(reg)show("regular");else $("msg").textContent="Edit cancelled."};
